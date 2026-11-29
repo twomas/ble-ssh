@@ -778,8 +778,13 @@ static gboolean on_terminate(gpointer data) {
 // response gets through, which on a poor radio link can take long. So remove a device that
 // nothing keeps (not bonded, not trusted): BlueZ keeps the advertised name in its cache and
 // uses it again when the device next shows up in a scan.
+//
+// Also when the link is still up because it outlived QUIT_GRACE_MS: left in BlueZ under its GAP
+// name, the server would not be found by the next client either (RemoveDevice drops the link).
+// Not a link we joined or one L2CAP channels may share, which other sessions still use.
 static void forget_device(void) {
-    if (!linked || binc_device_get_connection_state(device) != BINC_DISCONNECTED) return;
+    if (!linked) return;
+    if (binc_device_get_connection_state(device) != BINC_DISCONNECTED && (joined_link || via_l2cap)) return;
     if (binc_device_get_bonding_state(device) != BINC_BOND_NONE || binc_device_get_trusted(device)) return;
     debug("removing %s from BlueZ", binc_device_get_address(device));
     binc_adapter_remove_device(adapter, device);
