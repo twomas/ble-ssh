@@ -240,7 +240,7 @@ They warn, without stopping, when bluetoothd is missing, the
 [BlueZ configuration](#bluez-configuration-required) lacks `ReverseServiceDiscovery = false`,
 or nothing listens on the sshd port the service forwards to. An existing
 `/etc/default/ble-ssh` is kept unless you pass `--opts`. Files that are already there, e.g.
-from a buildroot package, are saved, and `--uninstall` puts them back and enables the
+from a buildroot or Yocto package, are saved, and `--uninstall` puts them back and enables the
 service again as it was. Use `-n` to see what would happen, and `--help` for all options.
 
 ### BlueZ configuration (required)
@@ -346,6 +346,54 @@ into it and source its `Config.in`. There you can pin a release or a commit, and
 `ble-ssh.hash` for your Buildroot version (`make ble-ssh-source`, then hash the tarball in
 `dl/ble-ssh/` and the two license files). This tree ships no hash file, because the
 tarball's name and hash depend on the Buildroot version.
+
+## Yocto
+
+`yocto/meta-ble-ssh/` is a layer with a `ble-ssh` recipe. It depends only on oe-core (for
+`bluez5` and `glib-2.0`) and is built and tested on wrynose.
+
+```bash
+bitbake-layers add-layer /path/to/ble-ssh/yocto/meta-ble-ssh
+```
+
+or, with kas:
+
+```yaml
+repos:
+  ble-ssh:
+    url: https://github.com/twomas/ble-ssh.git
+    branch: main
+    layers:
+      yocto/meta-ble-ssh:
+```
+
+Then add the packages to your image and set the options in `local.conf` or your distro or
+image configuration:
+
+| Setting | Effect |
+|---------|--------|
+| `IMAGE_INSTALL:append = " ble-ssh"` | Installs `ble_ssh_server`. With systemd, installs the service enabled and creates the `ble-ssh` user. |
+| `BLE_SSH_OPTS = "..."` | Written to `/etc/default/ble-ssh`. On a product device with its own GATT server and power management, typically `--require-bonding --no-power-on --no-advertise`. |
+| `IMAGE_INSTALL:append = " ble-ssh-client"` | Also installs `ble_ssh_client` on the target. |
+
+You still need to:
+
+- add an SSH server to the image (`openssh-sshd` or `dropbear`, or
+  `IMAGE_FEATURES += "ssh-server-openssh"`),
+- ship `/etc/bluetooth/main.conf` with `ReverseServiceDiscovery = false` (see
+  [BlueZ configuration](#bluez-configuration-required)), for example from a `bluez5`
+  bbappend in your own layer. The layer doesn't do it for you: adding a layer must not change
+  how other recipes build.
+
+The recipe builds the release in its file name, `ble-ssh_<version>.bb`. To build a local
+checkout instead, use `devtool modify ble-ssh`, or add this to `local.conf`:
+
+```
+INHERIT += "externalsrc"
+EXTERNALSRC:pn-ble-ssh = "/path/to/ble-ssh"
+```
+
+The checkout needs its submodule (`git submodule update --init`).
 
 ## Client
 

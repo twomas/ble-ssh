@@ -20,7 +20,7 @@ The commands use `main-latest`; replace it to install a version.
 The target needs:
 
 - Linux with systemd, arm64 or x86_64, glibc 2.35 or newer (Ubuntu 22.04 and newer,
-  Debian 12 and newer, Raspberry Pi OS bookworm and newer, buildroot with glibc),
+  Debian 12 and newer, Raspberry Pi OS bookworm and newer, buildroot or Yocto with glibc),
 - BlueZ (`bluetoothd`) and an ssh server (OpenSSH or Dropbear),
 - root, or a user with sudo.
 
@@ -188,7 +188,7 @@ bash install-target.sh --uninstall root@target
 sudo /var/lib/ble-ssh-install/install.sh --uninstall      # on the target; no tarball needed
 ```
 
-This puts back what was there before the first install, e.g. a buildroot package's server,
+This puts back what was there before the first install, e.g. a buildroot or Yocto package's server,
 and enables it again if it was. `--purge` also removes `/etc/default/ble-ssh` and the
 `ble-ssh` user, if the installer created them. `-n` lists what would happen.
 

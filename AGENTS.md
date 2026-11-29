@@ -18,6 +18,7 @@ covers what isn't obvious from them.
 | `external/bluez_inc/` | Submodule: our fork of bluez_inc, the BlueZ D-Bus wrapper |
 | `systemd/` | Unit template, `/etc/default` example, sysusers |
 | `buildroot/` | br2-external tree with the `ble-ssh` package |
+| `yocto/meta-ble-ssh/` | Yocto layer with the `ble-ssh` recipe (and `ble-ssh-client` package) |
 | `scripts/install.sh` | Runs on the device (POSIX sh): installs the `usr/` tree next to it, updates, uninstalls. Shipped in every release tarball |
 | `scripts/install-target.sh` | Runs `install.sh` on a device over ssh, from a release, a build or an artifact. Each release has a copy that installs that release |
 
@@ -65,6 +66,11 @@ anything that touches BLE has to be tested on real hardware (see below).
   `clients/python/src/ble_ssh_client/__init__.py`, the git tag `vX.Y.Z`, and
   `BLE_SSH_VERSION` in `buildroot/package/ble-ssh/ble-ssh.mk` move together. The release job
   refuses a tag that does not match all three.
+- **The Yocto recipe trails the release.** `yocto/meta-ble-ssh/.../ble-ssh_X.Y.Z.bb` pins
+  `SRCREV` to the commit of tag `vX.Y.Z`, and a commit cannot name its own hash, so the recipe
+  can't move in the release commit. After pushing tag `vX.Y.Z`, rename the recipe to the new
+  version and set `SRCREV` to `git rev-parse vX.Y.Z^{commit}`, in a commit on main. CI checks
+  on every push that the recipe's `SRCREV` is the commit of the tag its file name names.
 
 ## Design points that are easy to break
 
