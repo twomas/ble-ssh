@@ -116,6 +116,27 @@ jobs:
           shellcheck scripts/install.sh
           shellcheck -x scripts/install-target.sh
 
+  yocto:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the tags, to resolve the recipe's release
+
+      - name: Check the recipe pins its release
+        # ble-ssh_X.Y.Z.bb must build tag vX.Y.Z: its SRCREV is that tag's commit
+        # (AGENTS.md, "The Yocto recipe trails the release").
+        run: |
+          set -e
+          recipes=$(ls yocto/meta-ble-ssh/recipes-connectivity/ble-ssh/ble-ssh_*.bb)
+          [ "$(echo "$recipes" | wc -l)" -eq 1 ] || { echo "::error::expected one ble-ssh recipe, found: $recipes"; exit 1; }
+          v=$(basename "$recipes" .bb); v=${v#ble-ssh_}
+          srcrev=$(sed -n 's/^SRCREV = "\(.*\)"$/\1/p' "$recipes")
+          tag=$(git rev-parse --verify --quiet "v$v^{commit}") || { echo "::error::$recipes names v$v, which is not a tag"; exit 1; }
+          echo "$recipes: SRCREV $srcrev, v$v is $tag"
+          [ "$srcrev" = "$tag" ] || { echo "::error::$recipes has SRCREV $srcrev, but v$v is $tag"; exit 1; }
+
   # Artifacts can only be downloaded by logged-in users and expire, so the same /usr trees are
   # also published as release assets, which anyone can download:
   #   - a tag vX.Y.Z gets its own release,
