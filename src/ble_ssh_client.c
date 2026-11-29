@@ -61,6 +61,7 @@ static guint quit_source = 0;
 static gboolean checking_linked = FALSE; // waiting for the GATT tree of a link that was already up
 static guint linked_wait_source = 0;
 static guint restart_source = 0;
+static gboolean rescan_pending = FALSE; // discovery stopped to be started again (on_device_removed)
 static gboolean linked = FALSE; // we had a link to device, so BlueZ may have read its GAP name
 static gboolean opt_l2cap = FALSE;
 static gboolean opt_nus = FALSE;
@@ -706,7 +707,22 @@ static gboolean on_restart(gpointer data) {
 // default), also while we keep retrying a connect that fails. binc frees it right after this
 // callback, so forget it, and look for the server again (BlueZ has no other way back to it).
 static void on_device_removed(Adapter *a, Device *d) {
-    if (d != device) return;
+    if (d != device) {
+        // A client that just ended removes the server from BlueZ on its way out
+        // (forget_device), and when we start right after it, that can land while we scan: the
+        // server was already reported in this scan, on the object now gone, and an LE scan
+        // reports each address once, so it would not show up again before --timeout. Start
+        // the scan over. Only for a device whose GATT tree has our service, so the many
+        // other devices BlueZ drops after a while don't restart it.
+        if (device == NULL && !quitting && !rescan_pending &&
+            binc_device_get_characteristic(d, svc_uuid, tx_uuid) != NULL &&
+            binc_adapter_get_discovery_state(a) != BINC_DISCOVERY_STOPPED) {
+            debug("%s was removed by BlueZ while scanning, scanning again", binc_device_get_address(d));
+            rescan_pending = TRUE;
+            binc_adapter_stop_discovery(a);
+        }
+        return;
+    }
     debug("%s was removed by BlueZ", binc_device_get_address(d));
     device = NULL;
     checking_linked = FALSE;
@@ -726,6 +742,12 @@ static void on_device_removed(Adapter *a, Device *d) {
     pairing_started = FALSE;
     // Not from inside the callback: d is still in binc's device list until it returns.
     if (restart_source == 0) restart_source = g_idle_add(on_restart, NULL);
+}
+
+static void on_discovery_state(Adapter *a, DiscoveryState state, const GError *error) {
+    if (state != BINC_DISCOVERY_STOPPED || !rescan_pending) return;
+    rescan_pending = FALSE;
+    if (device == NULL && !quitting) binc_adapter_start_discovery(a);
 }
 
 static void on_powered(Adapter *a, gboolean state) {
@@ -756,8 +778,13 @@ static gboolean on_terminate(gpointer data) {
 // response gets through, which on a poor radio link can take long. So remove a device that
 // nothing keeps (not bonded, not trusted): BlueZ keeps the advertised name in its cache and
 // uses it again when the device next shows up in a scan.
+//
+// Also when the link is still up because it outlived QUIT_GRACE_MS: left in BlueZ under its GAP
+// name, the server would not be found by the next client either (RemoveDevice drops the link).
+// Not a link we joined or one L2CAP channels may share, which other sessions still use.
 static void forget_device(void) {
-    if (!linked || binc_device_get_connection_state(device) != BINC_DISCONNECTED) return;
+    if (!linked) return;
+    if (binc_device_get_connection_state(device) != BINC_DISCONNECTED && (joined_link || via_l2cap)) return;
     if (binc_device_get_bonding_state(device) != BINC_BOND_NONE || binc_device_get_trusted(device)) return;
     debug("removing %s from BlueZ", binc_device_get_address(device));
     binc_adapter_remove_device(adapter, device);
@@ -825,6 +852,7 @@ int main(int argc, char **argv) {
     }
     arm_timeout();
     binc_adapter_set_device_removal_cb(adapter, &on_device_removed);
+    binc_adapter_set_discovery_state_cb(adapter, &on_discovery_state);
     binc_adapter_set_powered_state_cb(adapter, &on_powered);
     if (binc_adapter_get_powered_state(adapter)) {
         start();
