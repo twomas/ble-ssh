@@ -29,6 +29,7 @@
 #include "logger.h"
 
 #include "ble_ssh.h"
+#include "end_marker.h"
 #include "ble_ssh_l2cap.h"
 
 #define STDIN_HIGH_WATER (64 * 1024)
@@ -67,26 +68,8 @@ static gboolean opt_l2cap = FALSE;
 static gboolean opt_nus = FALSE;
 
 // The last bytes the server sent, to tell a --pty server's end of session (its end marker,
-// then a dropped link) from a link that drops.
-#define END_MARKER_LEN (sizeof(BLE_SSH_PTY_END_MARKER) - 1)
-static guint8 tail[END_MARKER_LEN];
-static gsize tail_len = 0;
-
-static void remember_tail(const guint8 *data, gsize len) {
-    if (len >= END_MARKER_LEN) {
-        memcpy(tail, data + len - END_MARKER_LEN, END_MARKER_LEN);
-        tail_len = END_MARKER_LEN;
-        return;
-    }
-    const gsize keep = MIN(tail_len, END_MARKER_LEN - len);
-    memmove(tail, tail + tail_len - keep, keep);
-    memcpy(tail + keep, data, len);
-    tail_len = keep + len;
-}
-
-static gboolean server_ended_session(void) {
-    return tail_len == END_MARKER_LEN && memcmp(tail, BLE_SSH_PTY_END_MARKER, END_MARKER_LEN) == 0;
-}
+// then a dropped link) from a link that drops (end_marker.h).
+static BleSshTail tail;
 // The tunnel's service and characteristics: ble-ssh's own, or with --nus the Nordic UART Service.
 static const char *svc_uuid = BLE_SSH_SERVICE_UUID;
 static const char *rx_uuid = BLE_SSH_RX_UUID;
@@ -434,7 +417,7 @@ static void on_notify(Device *d, Characteristic *characteristic, const GByteArra
     // BlueZ signals TX's value to every process watching the device: on a shared link these
     // are another client's GATT session (only ours when we subscribed ourselves).
     if (via_l2cap || l2_fd >= 0 || joined_link || !tunnel_up) return;
-    remember_tail(byteArray->data, byteArray->len);
+    ble_ssh_tail_feed(&tail, byteArray->data, byteArray->len);
     const guint8 *data = byteArray->data;
     gsize len = byteArray->len;
     while (len > 0) {
@@ -557,7 +540,7 @@ static void on_connection_state(Device *d, ConnectionState state, const GError *
         schedule_reconnect(RECONNECT_MS);
         return;
     }
-    if (state == BINC_DISCONNECTED && tunnel_up && !stdin_eof && server_ended_session()) {
+    if (state == BINC_DISCONNECTED && tunnel_up && !stdin_eof && ble_ssh_tail_is_end_marker(&tail)) {
         debug("the server ended the session");
     } else if (state == BINC_DISCONNECTED && tunnel_up && !stdin_eof) {
         // ssh still had the session open, and the server keeps the link when a session ends,

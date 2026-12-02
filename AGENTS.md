@@ -28,6 +28,7 @@ covers what isn't obvious from them.
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror   # CI builds with -Werror
 cmake --build build
 ./build/ble_ssh_server --help && ./build/ble_ssh_client --help
+ctest --test-dir build --output-on-failure   # tests/: no Bluetooth needed
 
 pip install ./clients/python
 python -c "import ble_ssh_client.cli, ble_ssh_client.gui"
@@ -44,8 +45,12 @@ not a fix for a build error. After a push, the `release` job publishes the same 
 shellchecks both scripts, and
 smoke-tests the Python client on Linux, Windows and macOS with the oldest and newest
 supported Python (3.10 and 3.14), and runs its unit tests (`clients/python/tests`, no
-Bluetooth or ffmpeg needed) there. The runners have no Bluetooth, so
-anything that touches BLE has to be tested on real hardware (see below).
+Bluetooth or ffmpeg needed) there. The C unit tests (`tests/`, run by `ctest`) cover the
+client's end-marker check and `l2cap_tunnel`, whose channels they replace with AF_UNIX
+`SOCK_SEQPACKET` sockets; CI runs them in every build and again under ASan and UBSan (the
+`sanitizers` job). The end-marker cases are the same in C and Python: change both. The
+runners have no Bluetooth, so anything else that touches BLE has to be tested on real
+hardware (see below).
 
 ## Rules
 

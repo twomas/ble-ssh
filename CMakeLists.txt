@@ -40,8 +40,28 @@ add_executable(l2cap_echo examples/l2cap_echo.c src/l2cap_tunnel.c)
 target_include_directories(l2cap_echo PRIVATE src)
 target_link_libraries(l2cap_echo ${GLIB_LIBRARIES})
 
+# Unit tests that need no Bluetooth (ctest); not installed. Packages can skip them with
+# -DBUILD_TESTING=OFF (buildroot does).
+include(CTest)
+set(BLE_SSH_TESTS)
+if(BUILD_TESTING)
+    add_executable(end_marker_test tests/end_marker_test.c)
+    target_include_directories(end_marker_test PRIVATE src)
+    target_link_libraries(end_marker_test ${GLIB_LIBRARIES})
+    add_test(NAME end_marker COMMAND end_marker_test)
+
+    # Includes src/l2cap_tunnel.c itself, to reach its internals.
+    add_executable(l2cap_tunnel_test tests/l2cap_tunnel_test.c)
+    target_include_directories(l2cap_tunnel_test PRIVATE src)
+    target_link_libraries(l2cap_tunnel_test ${GLIB_LIBRARIES})
+    add_test(NAME l2cap_tunnel COMMAND l2cap_tunnel_test)
+
+    set_tests_properties(end_marker l2cap_tunnel PROPERTIES TIMEOUT 60)
+    set(BLE_SSH_TESTS end_marker_test l2cap_tunnel_test)
+endif()
+
 # Strict warnings for our own code only; bluez_inc keeps its upstream flags.
-foreach(target ble_ssh_server ble_ssh_client l2cap_echo)
+foreach(target ble_ssh_server ble_ssh_client l2cap_echo ${BLE_SSH_TESTS})
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endforeach()
 

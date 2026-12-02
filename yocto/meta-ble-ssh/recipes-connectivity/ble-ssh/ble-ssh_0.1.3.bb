@@ -31,6 +31,7 @@ EXTRA_OECMAKE = " \
     -DBLE_SSH_SYSCONFDIR=${sysconfdir} \
     -DBLE_SSH_SYSTEMD_UNITDIR=${systemd_system_unitdir} \
     -DBLE_SSH_SYSUSERSDIR=${nonarch_libdir}/sysusers.d \
+    -DBUILD_TESTING=OFF \
 "
 
 do_install:append() {

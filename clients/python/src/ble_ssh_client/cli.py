@@ -123,6 +123,24 @@ async def find_device(target: str, timeout: float) -> Optional[BLEDevice]:
         lambda device, adv: target in (device.name, adv.local_name), timeout=timeout)
 
 
+class EndMarkerTail:
+    """The last bytes received, to recognise a --pty server's end marker when the link drops.
+
+    Over GATT the server sends PTY_END_MARKER and then drops the link; a link that drops without
+    it is a real drop. The marker can arrive split over notifications of any size.
+    """
+
+    def __init__(self) -> None:
+        self._tail = bytearray()
+
+    def feed(self, data: bytes) -> None:
+        self._tail.extend(data)
+        del self._tail[:-len(PTY_END_MARKER)]
+
+    def ended(self) -> bool:
+        return bytes(self._tail) == PTY_END_MARKER
+
+
 def write_stdout(data: bytes) -> None:
     view = memoryview(data)
     while view:
@@ -295,11 +313,10 @@ async def run(args: argparse.Namespace) -> int:
 
         for sig in (signal.SIGHUP, signal.SIGTERM):
             loop.add_signal_handler(sig, end_session)
-    tail = bytearray()  # the last bytes received, to recognise a --pty server's end marker
+    tail = EndMarkerTail()
 
     def on_notify(_: object, data: bytearray) -> None:
-        tail.extend(data)
-        del tail[:-len(PTY_END_MARKER)]
+        tail.feed(bytes(data))
         try:
             write_stdout(bytes(data))
         except OSError:  # ssh went away
@@ -332,7 +349,7 @@ async def run(args: argparse.Namespace) -> int:
             log(f"write failed: {pump_task.exception()}")
             return 255
         if link_task in done and pump_task not in done and not ending:
-            if bytes(tail) == PTY_END_MARKER:
+            if tail.ended():
                 debug("the server ended the session")  # a --pty server: marker, then dropped link
             else:
                 # ssh still had the session open (our stdin), and the server keeps the link when a

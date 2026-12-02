@@ -30,8 +30,12 @@
 #define L2T_RCV_MTU 8192        // the largest SDU we take; the kernel reassembles it from PDUs
 #define L2T_DEFAULT_HIGH (32 * 1024)
 #define L2T_DEFAULT_LOW (8 * 1024)
+#ifndef L2T_DRAIN_MS
 #define L2T_DRAIN_MS 20         // closing: how often to look whether the kernel has sent its queue
+#endif
+#ifndef L2T_DRAIN_TRIES
 #define L2T_DRAIN_TRIES 250     // and for how long (5 s)
+#endif
 
 typedef struct {
     uint8_t b[6]; // little endian: b[0] is the last byte of AA:BB:CC:DD:EE:FF
@@ -66,6 +70,7 @@ struct L2capTunnel {
     gpointer user_data;
     GList *conns; // L2capConn*
     gsize high, low;
+    int (*unsent)(int fd); // bytes the kernel still holds for a channel (tests replace it)
 };
 
 struct L2capConn {
@@ -115,10 +120,10 @@ static void conn_teardown(L2capConn *conn, const char *reason, gboolean notify) 
 
 // Bytes the kernel holds for this channel and hasn't handed to the controller yet (SDUs
 // waiting for credits). TIOCOUTQ on a Bluetooth socket is the free send buffer space.
-static int conn_unsent(const L2capConn *conn) {
+static int l2t_unsent_bluetooth(int fd) {
     int sndbuf = 0, space = 0;
     socklen_t len = sizeof(sndbuf);
-    if (getsockopt(conn->ch, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len) < 0 || ioctl(conn->ch, TIOCOUTQ, &space) < 0) {
+    if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len) < 0 || ioctl(fd, TIOCOUTQ, &space) < 0) {
         return 0;
     }
     return sndbuf > space ? sndbuf - space : 0;
@@ -126,7 +131,7 @@ static int conn_unsent(const L2capConn *conn) {
 
 static gboolean on_drain(gpointer data) {
     L2capConn *conn = data;
-    if (conn_unsent(conn) > 0 && ++conn->drain_tries < L2T_DRAIN_TRIES) return G_SOURCE_CONTINUE;
+    if (conn->tunnel->unsent(conn->ch) > 0 && ++conn->drain_tries < L2T_DRAIN_TRIES) return G_SOURCE_CONTINUE;
     conn->drain_source = 0;
     conn_teardown(conn, conn->drain_tries < L2T_DRAIN_TRIES ? "closed" : "closed, queue not drained", TRUE);
     return G_SOURCE_REMOVE;
@@ -227,6 +232,21 @@ static gboolean on_accept(gint fd, GIOCondition condition, gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+// A tunnel on a listening socket, which it owns from here on.
+static L2capTunnel *tunnel_create(int listen_fd, guint16 psm, const L2capTunnelCallbacks *callbacks,
+                                  gpointer user_data) {
+    L2capTunnel *tunnel = g_new0(L2capTunnel, 1);
+    tunnel->fd = listen_fd;
+    tunnel->psm = psm;
+    if (callbacks != NULL) tunnel->cb = *callbacks;
+    tunnel->user_data = user_data;
+    tunnel->high = L2T_DEFAULT_HIGH;
+    tunnel->low = L2T_DEFAULT_LOW;
+    tunnel->unsent = l2t_unsent_bluetooth;
+    tunnel->watch = g_unix_fd_add(listen_fd, G_IO_IN, on_accept, tunnel);
+    return tunnel;
+}
+
 L2capTunnel *l2cap_tunnel_new(guint16 psm, L2capTunnelSecurity security, const L2capTunnelCallbacks *callbacks,
                               gpointer user_data) {
     if (psm != 0 && (psm < 0x80 || psm > 0xff)) {
@@ -253,15 +273,7 @@ L2capTunnel *l2cap_tunnel_new(guint16 psm, L2capTunnelSecurity security, const L
         errno = saved;
         return NULL;
     }
-    L2capTunnel *tunnel = g_new0(L2capTunnel, 1);
-    tunnel->fd = fd;
-    tunnel->psm = l2t_le16(bound.l2_psm);
-    if (callbacks != NULL) tunnel->cb = *callbacks;
-    tunnel->user_data = user_data;
-    tunnel->high = L2T_DEFAULT_HIGH;
-    tunnel->low = L2T_DEFAULT_LOW;
-    tunnel->watch = g_unix_fd_add(fd, G_IO_IN, on_accept, tunnel);
-    return tunnel;
+    return tunnel_create(fd, l2t_le16(bound.l2_psm), callbacks, user_data);
 }
 
 void l2cap_tunnel_free(L2capTunnel *tunnel) {
