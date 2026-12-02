@@ -54,6 +54,10 @@ jobs:
       - name: Build Project
         run: cmake --build ${{github.workspace}}/build -- -j$(nproc)
 
+      - name: Unit tests
+        # tests/: the end marker and l2cap_tunnel over AF_UNIX sockets; no Bluetooth needed.
+        run: ctest --test-dir ${{github.workspace}}/build --output-on-failure
+
       - name: Install Project
         # Staged with DESTDIR, so the artifact is a /usr tree that can be copied onto a target.
         # install.sh and the /etc/default example go next to it: `sudo ./install.sh` on the
@@ -268,6 +272,38 @@ jobs:
                 --title "Latest build of main" --notes "$notes"
             fi
           fi
+
+  # The unit tests again with AddressSanitizer (memory errors, leaks) and UndefinedBehaviorSanitizer,
+  # where any finding fails the job.
+  sanitizers:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev
+
+      - name: Configure CMake
+        run: >
+          cmake -B ${{github.workspace}}/build-sanitizers -S .
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="-Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build Project
+        run: cmake --build ${{github.workspace}}/build-sanitizers -- -j$(nproc)
+
+      - name: Unit tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir ${{github.workspace}}/build-sanitizers --output-on-failure
 
   python-client:
     strategy:
